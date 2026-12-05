@@ -1,5 +1,32 @@
-const CACHE='meander-v7-isolated-3';
-const ASSETS=['./','./index.html','./app.js','./manifest.webmanifest'];
-self.addEventListener('install',event=>{event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS)).then(()=>self.skipWaiting()))});
-self.addEventListener('activate',event=>{event.waitUntil(Promise.all([caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('meander-v7-isolated-')&&k!==CACHE).map(k=>caches.delete(k)))),self.clients.claim()]))});
-self.addEventListener('fetch',event=>{const request=event.request;if(request.method!=='GET'||!request.url.startsWith(self.registration.scope))return;if(request.mode==='navigate'){event.respondWith((async()=>{const cache=await caches.open(CACHE);try{const response=await fetch(request);if(response&&response.ok)cache.put('./index.html',response.clone());return response}catch(e){return (await cache.match('./index.html'))||(await cache.match('./'))||Response.error()}})());return}event.respondWith(caches.open(CACHE).then(async cache=>{const hit=await cache.match(request);if(hit)return hit;try{const response=await fetch(request);if(response&&response.ok)cache.put(request,response.clone());return response}catch(e){return Response.error()}}))});
+// V7 offline repair: refresh all assets on installation, including corrected app.js.
+const CACHE = 'meander-v7-isolated-3';
+const base = self.registration.scope;
+const assets = ['index.html', 'app.js', 'manifest.webmanifest'].map(p => new URL(p, base).href);
+self.addEventListener('install', event => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await cache.addAll(assets.map(url => new Request(url, {cache: 'reload'})));
+    await self.skipWaiting();
+  })());
+});
+self.addEventListener('activate', event => {
+  event.waitUntil(self.clients.claim());
+});
+self.addEventListener('fetch', event => {
+  const request = event.request;
+  if (request.method !== 'GET' || !request.url.startsWith(base)) return;
+  const url = new URL(request.url);
+  const canonical = url.origin + url.pathname;
+  const index = assets[0];
+  if (request.mode === 'navigate' && (canonical === base || canonical === index)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE);
+      return (await cache.match(index)) || fetch(request);
+    })());
+  } else if (assets.includes(canonical)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE);
+      return (await cache.match(canonical)) || fetch(request);
+    })());
+  }
+});
